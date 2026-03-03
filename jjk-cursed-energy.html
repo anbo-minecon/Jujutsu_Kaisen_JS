@@ -1,0 +1,739 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>呪術廻戦 — Cursed Energy System</title>
+
+<!-- MediaPipe UMD (funciona desde file://) -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Noto+Serif+JP:wght@900&family=Share+Tech+Mono&display=swap');
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+  background: #000;
+  overflow: hidden;
+  font-family: 'Share Tech Mono', monospace;
+  color: #fff;
+  width: 100vw; height: 100vh;
+}
+
+/* ── PERMISSION SCREEN ── */
+#permission-screen {
+  position: fixed; inset: 0; z-index: 300;
+  background: #000;
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  gap: 24px;
+}
+
+#permission-screen h1 {
+  font-family: 'Noto Serif JP', serif;
+  font-size: clamp(36px, 8vw, 72px);
+  font-weight: 900;
+  background: linear-gradient(135deg, #7c3aed, #ec4899, #f97316);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: pulse 2s ease-in-out infinite alternate;
+}
+
+@keyframes pulse {
+  from { filter: drop-shadow(0 0 8px #7c3aed); }
+  to   { filter: drop-shadow(0 0 24px #ec4899); }
+}
+
+#permission-screen p {
+  font-size: 12px;
+  letter-spacing: 0.25em;
+  text-transform: uppercase;
+  color: rgba(255,255,255,0.4);
+  max-width: 380px;
+  text-align: center;
+  line-height: 2;
+}
+
+#btn-allow {
+  margin-top: 8px;
+  padding: 14px 52px;
+  background: transparent;
+  border: 1px solid #7c3aed;
+  color: #a78bfa;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 13px;
+  letter-spacing: 0.35em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: all 0.3s;
+}
+
+#btn-allow:hover {
+  border-color: #ec4899;
+  color: #fff;
+  box-shadow: 0 0 28px #7c3aed88, inset 0 0 28px #7c3aed18;
+}
+
+#permission-screen .hint {
+  font-size: 10px;
+  color: rgba(255,255,255,0.18);
+  letter-spacing: 0.2em;
+}
+
+#error-msg {
+  color: #f87171;
+  font-size: 11px;
+  letter-spacing: 0.15em;
+  display: none;
+  text-align: center;
+  max-width: 360px;
+  line-height: 1.8;
+  border: 1px solid #f8717144;
+  padding: 12px 18px;
+  border-radius: 2px;
+}
+
+/* ── LOADING SCREEN ── */
+#loading {
+  position: fixed; inset: 0; z-index: 200;
+  background: #000;
+  display: none;
+  flex-direction: column;
+  align-items: center; justify-content: center;
+  gap: 18px;
+}
+
+#loading h1 {
+  font-family: 'Noto Serif JP', serif;
+  font-size: 42px; font-weight: 900;
+  background: linear-gradient(135deg, #7c3aed, #ec4899);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+#loading .sub {
+  font-size: 11px;
+  letter-spacing: 0.3em;
+  color: rgba(255,255,255,0.35);
+  text-transform: uppercase;
+}
+
+.loader-bar {
+  width: 230px; height: 2px;
+  background: rgba(255,255,255,0.1);
+  border-radius: 2px; overflow: hidden;
+}
+
+.loader-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #7c3aed, #ec4899);
+  width: 0%;
+  transition: width 0.4s ease;
+}
+
+#load-status {
+  font-size: 9px; letter-spacing: 0.25em;
+  color: rgba(255,255,255,0.35);
+}
+
+/* ── MAIN APP ── */
+#app {
+  display: none;
+  width: 100vw; height: 100vh;
+  position: relative;
+}
+
+#container {
+  width: 100%; height: 100%;
+  display: flex;
+}
+
+/* Camera side */
+#cam-side {
+  position: relative;
+  width: 28%; height: 100%;
+  flex-shrink: 0;
+  border-right: 1px solid rgba(255,255,255,0.06);
+  overflow: hidden;
+  background: #040404;
+}
+
+#videoElement {
+  width: 100%; height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+  filter: contrast(1.1) saturate(0.65) brightness(0.85);
+}
+
+#handCanvas {
+  position: absolute; top: 0; left: 0;
+  width: 100%; height: 100%;
+  z-index: 4;
+  transform: scaleX(-1);
+}
+
+.scanlines {
+  position: absolute; inset: 0; z-index: 6;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    to bottom, transparent, transparent 2px,
+    rgba(0,0,0,0.06) 2px, rgba(0,0,0,0.06) 4px
+  );
+}
+
+.vignette {
+  position: absolute; inset: 0; z-index: 5;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 35%, rgba(0,0,0,0.75) 100%);
+}
+
+.cam-label {
+  position: absolute; top: 13px; left: 13px; z-index: 10;
+  font-size: 9px; letter-spacing: 0.35em;
+  text-transform: uppercase; color: rgba(255,255,255,0.3);
+}
+
+#gesture-badge {
+  position: absolute; bottom: 16px; left: 50%;
+  transform: translateX(-50%); z-index: 10;
+  background: rgba(0,0,0,0.8);
+  border: 1px solid #333;
+  padding: 5px 14px; font-size: 10px;
+  letter-spacing: 0.25em; border-radius: 2px;
+  white-space: nowrap; color: #555;
+  transition: color 0.4s, border-color 0.4s, box-shadow 0.4s;
+}
+
+/* Particle side */
+#particle-side {
+  flex: 1; position: relative; overflow: hidden;
+}
+
+#particleCanvas {
+  position: absolute; top: 0; left: 0;
+  width: 100%; height: 100%;
+}
+
+/* Technique name */
+#technique-name {
+  position: absolute; top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  text-align: center; pointer-events: none; z-index: 10;
+  opacity: 0;
+}
+
+#technique-kanji {
+  font-family: 'Noto Serif JP', serif;
+  font-size: clamp(46px, 9vw, 102px);
+  font-weight: 900; line-height: 1;
+  text-shadow: 0 0 40px currentColor, 0 0 80px currentColor;
+  display: block;
+}
+
+#technique-roman {
+  font-size: clamp(9px, 1.3vw, 13px);
+  letter-spacing: 0.45em; text-transform: uppercase;
+  margin-top: 10px; opacity: 0.55; display: block;
+}
+
+/* Energy bar */
+#energy-bar {
+  position: absolute; bottom: 20px; left: 50%;
+  transform: translateX(-50%);
+  width: min(260px, 52%); z-index: 10;
+}
+
+.energy-label {
+  font-size: 9px; letter-spacing: 0.35em;
+  text-transform: uppercase; color: rgba(255,255,255,0.28);
+  margin-bottom: 5px; text-align: center;
+}
+
+.energy-track {
+  height: 2px; background: rgba(255,255,255,0.07);
+  border-radius: 2px; overflow: hidden;
+}
+
+.energy-fill {
+  height: 100%; width: 0%; border-radius: 2px;
+  transition: width 0.5s ease, background-color 0.6s ease;
+}
+
+/* Status dots */
+#status {
+  position: absolute; top: 13px; right: 16px;
+  z-index: 10; text-align: right;
+  font-size: 9px; letter-spacing: 0.2em;
+  color: rgba(255,255,255,0.22); line-height: 2.2;
+}
+
+.dot {
+  display: inline-block;
+  width: 5px; height: 5px; border-radius: 50%;
+  background: #2a2a2a; margin-right: 5px;
+  vertical-align: middle;
+  transition: background 0.3s, box-shadow 0.3s;
+}
+.dot.on { background: #22d3ee; box-shadow: 0 0 7px #22d3ee; }
+
+/* Flash overlay */
+#flash {
+  position: fixed; inset: 0;
+  pointer-events: none; z-index: 150;
+  opacity: 0;
+}
+
+#kb-hints {
+  position: fixed; bottom: 8px; left: 10px;
+  font-size: 9px; color: rgba(255,255,255,0.13);
+  letter-spacing: 0.15em; z-index: 50; line-height: 2;
+}
+</style>
+</head>
+<body>
+
+<!-- ── PERMISSION SCREEN ── -->
+<div id="permission-screen">
+  <h1>呪術廻戦</h1>
+  <p>Este sistema necesita acceso a tu cámara<br>para detectar los gestos y activar las técnicas malditas.</p>
+  <button id="btn-allow">⦿ &nbsp;ACTIVAR CÁMARA</button>
+  <div id="error-msg"></div>
+  <span class="hint">También puedes usar las teclas 1–5 sin cámara</span>
+</div>
+
+<!-- ── LOADING ── -->
+<div id="loading">
+  <h1>呪術廻戦</h1>
+  <p class="sub">Cursed Energy System</p>
+  <div class="loader-bar"><div class="loader-fill" id="loader-fill"></div></div>
+  <p id="load-status">Inicializando...</p>
+</div>
+
+<!-- ── FLASH ── -->
+<div id="flash"></div>
+
+<!-- ── MAIN APP ── -->
+<div id="app">
+  <div id="container">
+    <div id="cam-side">
+      <video id="videoElement" autoplay muted playsinline></video>
+      <canvas id="handCanvas"></canvas>
+      <div class="vignette"></div>
+      <div class="scanlines"></div>
+      <div class="cam-label">◈ CURSED VISION</div>
+      <div id="gesture-badge">—</div>
+    </div>
+
+    <div id="particle-side">
+      <canvas id="particleCanvas"></canvas>
+      <div id="technique-name">
+        <span id="technique-kanji">無</span>
+        <span id="technique-roman">NULL</span>
+      </div>
+      <div id="energy-bar">
+        <div class="energy-label">呪力 · Cursed Energy</div>
+        <div class="energy-track">
+          <div class="energy-fill" id="energy-fill"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="status">
+      <span class="dot" id="cam-dot"></span>CAMERA<br>
+      <span class="dot" id="hand-dot"></span>HANDS
+    </div>
+  </div>
+</div>
+
+<div id="kb-hints">1=PURPLE &nbsp;2=FLASH &nbsp;3=RED &nbsp;4=BLUE &nbsp;5=DOMAIN &nbsp;0=NULL</div>
+
+<script>
+/* ====================================================
+   TECHNIQUE DEFINITIONS
+==================================================== */
+const TECHNIQUES = {
+  OPEN:  { name:'無量空処', roman:'HOLLOW PURPLE',     color:'#c026d3', colors:['#c026d3','#7c3aed','#a855f7','#e879f9'], type:'spiral',   energy:1.0 },
+  FIST:  { name:'黒閃',     roman:'BLACK FLASH',       color:'#3b82f6', colors:['#1e3a8a','#3b82f6','#60a5fa','#bfdbfe'], type:'lightning', energy:0.9 },
+  POINT: { name:'赤',       roman:'DIVERGENCE · RED',  color:'#ef4444', colors:['#dc2626','#f97316','#fbbf24','#fca5a5'], type:'converge',  energy:0.7 },
+  PINCH: { name:'蒼',       roman:'CONVERGENCE · BLUE',color:'#0ea5e9', colors:['#0369a1','#0ea5e9','#67e8f9','#bae6fd'], type:'vortex',    energy:0.7 },
+  CROSS: { name:'領域展開', roman:'DOMAIN EXPANSION',  color:'#22c55e', colors:['#14532d','#16a34a','#4ade80','#bbf7d0'], type:'domain',    energy:1.0 },
+  NONE:  { name:'無',       roman:'IDLE',              color:'#6b7280', colors:['#374151','#6b7280','#9ca3af'],            type:'idle',      energy:0.0 },
+};
+
+/* ====================================================
+   CANVAS
+==================================================== */
+const pCanvas = document.getElementById('particleCanvas');
+const pCtx    = pCanvas.getContext('2d');
+const hCanvas = document.getElementById('handCanvas');
+const hCtx    = hCanvas.getContext('2d');
+
+function resize() {
+  pCanvas.width  = pCanvas.offsetWidth;
+  pCanvas.height = pCanvas.offsetHeight;
+  hCanvas.width  = hCanvas.offsetWidth;
+  hCanvas.height = hCanvas.offsetHeight;
+}
+window.addEventListener('resize', resize);
+
+/* ====================================================
+   PARTICLES
+==================================================== */
+let particles = [];
+let currentTechnique = 'NONE';
+let targetTechnique  = 'NONE';
+const MAX_P = 700;
+
+class Particle {
+  constructor(tech) { this.init(tech); }
+
+  init(tech) {
+    this.tech  = tech;
+    const T    = TECHNIQUES[tech] || TECHNIQUES.NONE;
+    this.color = T.colors[Math.floor(Math.random() * T.colors.length)];
+    this.alpha = Math.random() * 0.7 + 0.3;
+    this.life  = 1;
+    this.decay = Math.random() * 0.007 + 0.003;
+    this.size  = Math.random() * 4 + 1;
+    this.trail = [];
+
+    const cx = pCanvas.width  / 2;
+    const cy = pCanvas.height / 2;
+    const a  = Math.random() * Math.PI * 2;
+    const sp = Math.random() * 3 + 0.5;
+
+    if (T.type === 'spiral') {
+      this.x = cx; this.y = cy;
+      this.orbitA = a;
+      this.orbitR = Math.random() * 230 + 40;
+    } else if (T.type === 'lightning') {
+      this.x  = cx + (Math.random()-0.5)*200;
+      this.y  = cy + (Math.random()-0.5)*200;
+      this.vx = (Math.random()-0.5)*8;
+      this.vy = (Math.random()-0.5)*8;
+      this.zz = Math.random()*18+4; this.zt = 0;
+    } else if (T.type === 'converge') {
+      const d = Math.random()*420+80;
+      this.x  = cx + Math.cos(a)*d;
+      this.y  = cy + Math.sin(a)*d;
+      this.vx = -Math.cos(a)*sp*2;
+      this.vy = -Math.sin(a)*sp*2;
+    } else if (T.type === 'vortex') {
+      this.x = cx+(Math.random()-0.5)*80;
+      this.y = cy+(Math.random()-0.5)*80;
+      this.orbitA = a;
+      this.orbitR = Math.random()*40+10;
+      this.oSpeed = (Math.random()*0.04+0.02)*(Math.random()<0.5?1:-1);
+      this.expand = Math.random()*2.5+0.8;
+    } else if (T.type === 'domain') {
+      const r = Math.random()*Math.min(pCanvas.width,pCanvas.height)*0.44;
+      this.x = cx+Math.cos(a)*r;
+      this.y = cy+Math.sin(a)*r;
+      this.orbitA = a; this.orbitR = r;
+      this.oSpeed = (Math.random()*0.025+0.008)*(Math.random()<0.5?1:-1);
+    } else {
+      this.x  = cx+(Math.random()-0.5)*300;
+      this.y  = cy+(Math.random()-0.5)*200;
+      this.vx = (Math.random()-0.5)*0.6;
+      this.vy = -Math.random()*0.4-0.1;
+    }
+  }
+
+  update(t) {
+    const T  = TECHNIQUES[this.tech]||TECHNIQUES.NONE;
+    const cx = pCanvas.width/2, cy = pCanvas.height/2;
+
+    this.trail.push({x:this.x, y:this.y});
+    if (this.trail.length > 14) this.trail.shift();
+
+    if (T.type==='spiral') {
+      this.orbitA += 0.028;
+      const tx = cx + Math.cos(this.orbitA + t*0.0004)*this.orbitR;
+      const ty = cy + Math.sin(this.orbitA + t*0.0003)*this.orbitR*0.85;
+      this.x += (tx-this.x)*0.07; this.y += (ty-this.y)*0.07;
+    } else if (T.type==='lightning') {
+      this.zt++;
+      if (this.zt>2){
+        this.vx+=(Math.random()-0.5)*this.zz;
+        this.vy+=(Math.random()-0.5)*this.zz;
+        this.vx*=0.82; this.vy*=0.82; this.zt=0;
+      }
+      this.x+=this.vx; this.y+=this.vy;
+    } else if (T.type==='converge') {
+      this.vx*=1.025; this.vy*=1.025;
+      this.x+=this.vx; this.y+=this.vy;
+    } else if (T.type==='vortex') {
+      this.orbitA+=this.oSpeed; this.orbitR+=this.expand;
+      this.x=cx+Math.cos(this.orbitA)*this.orbitR;
+      this.y=cy+Math.sin(this.orbitA)*this.orbitR;
+    } else if (T.type==='domain') {
+      this.orbitA+=this.oSpeed;
+      this.x=cx+Math.cos(this.orbitA)*this.orbitR;
+      this.y=cy+Math.sin(this.orbitA)*this.orbitR;
+    } else { this.x+=this.vx; this.y+=this.vy; }
+
+    this.life-=this.decay;
+  }
+
+  draw(ctx) {
+    if (this.life<=0) return;
+    const a = this.life*this.alpha;
+
+    if (this.trail.length>2) {
+      ctx.beginPath();
+      ctx.moveTo(this.trail[0].x, this.trail[0].y);
+      for(let i=1;i<this.trail.length;i++) ctx.lineTo(this.trail[i].x, this.trail[i].y);
+      ctx.strokeStyle = this.color + Math.floor(a*55).toString(16).padStart(2,'0');
+      ctx.lineWidth   = this.size*0.5;
+      ctx.stroke();
+    }
+
+    ctx.shadowBlur=18; ctx.shadowColor=this.color;
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, Math.max(0.1, this.size*this.life), 0, Math.PI*2);
+    ctx.fillStyle = this.color + Math.floor(a*255).toString(16).padStart(2,'0');
+    ctx.fill();
+    ctx.shadowBlur=0;
+  }
+
+  dead() { return this.life<=0; }
+}
+
+function spawnBatch(tech, n) {
+  for (let i=0;i<n;i++) if (particles.length<MAX_P) particles.push(new Particle(tech));
+}
+
+/* ====================================================
+   ANIMATION LOOP
+==================================================== */
+function loop(t) {
+  requestAnimationFrame(loop);
+  pCtx.fillStyle='rgba(0,0,0,0.14)';
+  pCtx.fillRect(0,0,pCanvas.width,pCanvas.height);
+
+  if (currentTechnique!=='NONE') spawnBatch(currentTechnique, currentTechnique==='CROSS'?14:7);
+
+  for (let i=particles.length-1;i>=0;i--) {
+    particles[i].update(t);
+    particles[i].draw(pCtx);
+    if (particles[i].dead()) {
+      if (currentTechnique!=='NONE') particles[i].init(currentTechnique);
+      else particles.splice(i,1);
+    }
+  }
+
+  if (currentTechnique==='CROSS') {
+    const T=TECHNIQUES.CROSS;
+    const cx=pCanvas.width/2, cy=pCanvas.height/2;
+    const r=Math.min(pCanvas.width,pCanvas.height)*0.41;
+    for (let k=1;k<=4;k++) {
+      const pulse=(Math.sin(t*0.003+k*0.8)*0.5+0.5)*0.22;
+      pCtx.beginPath();
+      pCtx.arc(cx,cy,r*(0.25+k*0.18),0,Math.PI*2);
+      pCtx.strokeStyle=T.colors[k%T.colors.length]+Math.floor(pulse*255).toString(16).padStart(2,'0');
+      pCtx.lineWidth=1; pCtx.stroke();
+    }
+  }
+}
+requestAnimationFrame(loop);
+
+/* ====================================================
+   TRANSITION
+==================================================== */
+function transitionTo(newTech) {
+  if (newTech===targetTechnique) return;
+  targetTechnique=newTech;
+  const T=TECHNIQUES[newTech];
+
+  // Flash
+  const flash=document.getElementById('flash');
+  flash.style.background=T.color;
+  flash.style.transition='none'; flash.style.opacity='0.85';
+  setTimeout(()=>{ flash.style.transition='opacity 0.7s ease-out'; flash.style.opacity='0'; },30);
+
+  // Burst
+  for (let i=0;i<180;i++) {
+    const p=new Particle(newTech);
+    p.vx=(Math.random()-0.5)*22; p.vy=(Math.random()-0.5)*22;
+    p.size=Math.random()*9+2; p.decay=0.025;
+    particles.push(p);
+  }
+
+  setTimeout(()=>{ particles=particles.filter(p=>p.tech===newTech); currentTechnique=newTech; },280);
+
+  // Name
+  const tName=document.getElementById('technique-name');
+  document.getElementById('technique-kanji').textContent=T.name;
+  document.getElementById('technique-roman').textContent=T.roman;
+  tName.style.color=T.color;
+  document.getElementById('technique-kanji').style.textShadow=`0 0 40px ${T.color}, 0 0 80px ${T.color}`;
+
+  tName.style.transition='none'; tName.style.opacity='0'; tName.style.transform='translate(-50%,-50%) scale(1.5)';
+  setTimeout(()=>{
+    tName.style.transition='opacity 0.5s ease, transform 0.5s ease';
+    tName.style.opacity='1'; tName.style.transform='translate(-50%,-50%) scale(1)';
+  },40);
+  setTimeout(()=>{ tName.style.transition='opacity 1s ease'; tName.style.opacity='0'; },2100);
+
+  // Badge
+  const badge=document.getElementById('gesture-badge');
+  badge.textContent=T.roman; badge.style.color=T.color;
+  badge.style.borderColor=T.color; badge.style.boxShadow=`0 0 10px ${T.color}44`;
+
+  // Energy
+  const fill=document.getElementById('energy-fill');
+  fill.style.width=(T.energy*100)+'%'; fill.style.background=T.color;
+  fill.style.boxShadow=`0 0 8px ${T.color}`;
+}
+
+/* ====================================================
+   GESTURE RECOGNITION
+==================================================== */
+function fingerStates(lm) {
+  const tips=[4,8,12,16,20], pips=[3,6,10,14,18];
+  const ext=[];
+  ext.push(Math.abs(lm[4].x-lm[0].x)>Math.abs(lm[3].x-lm[0].x));
+  for (let i=1;i<5;i++) ext.push(lm[tips[i]].y<lm[pips[i]].y);
+  return ext;
+}
+
+function recognizeOne(lm) {
+  if (!lm) return null;
+  const [thumb,index,middle,ring,pinky]=fingerStates(lm);
+  const n=[thumb,index,middle,ring,pinky].filter(Boolean).length;
+  const dx=lm[4].x-lm[8].x, dy=lm[4].y-lm[8].y;
+  if (Math.sqrt(dx*dx+dy*dy)<0.07) return 'PINCH';
+  if (n>=4) return 'OPEN';
+  if (n<=1) return 'FIST';
+  if (index&&!middle&&!ring&&!pinky) return 'POINT';
+  return 'OPEN';
+}
+
+function combine(l,r) {
+  if (!l&&!r) return 'NONE';
+  if (l==='FIST'&&r==='FIST') return 'CROSS';
+  if (l==='OPEN'&&r==='OPEN') return 'OPEN';
+  if (l==='PINCH'||r==='PINCH') return 'PINCH';
+  if (l==='POINT'||r==='POINT') return 'POINT';
+  return r||l||'OPEN';
+}
+
+/* ====================================================
+   MEDIAPIPE RESULTS
+==================================================== */
+function onResults(results) {
+  hCtx.clearRect(0,0,hCanvas.width,hCanvas.height);
+  let leftLM=null, rightLM=null;
+
+  if (results.multiHandLandmarks && results.multiHandedness) {
+    document.getElementById('hand-dot').classList.add('on');
+    const T=TECHNIQUES[currentTechnique]||TECHNIQUES.NONE;
+
+    results.multiHandLandmarks.forEach((lm,i)=>{
+      const label=results.multiHandedness[i].label;
+      if (label==='Left') leftLM=lm; else rightLM=lm;
+      drawConnectors(hCtx,lm,HAND_CONNECTIONS,{color:T.color+'99',lineWidth:1.5});
+      drawLandmarks(hCtx,lm,{color:T.color,fillColor:'#000',lineWidth:1,radius:3});
+    });
+  } else {
+    document.getElementById('hand-dot').classList.remove('on');
+  }
+
+  const g=combine(recognizeOne(leftLM),recognizeOne(rightLM));
+  if (g!==targetTechnique) transitionTo(g);
+}
+
+/* ====================================================
+   LAUNCH APP
+==================================================== */
+function launchApp() {
+  document.getElementById('loading').style.display='none';
+  document.getElementById('permission-screen').style.display='none';
+  document.getElementById('app').style.display='block';
+  resize();
+  transitionTo('NONE');
+}
+
+/* ====================================================
+   CAMERA INIT
+==================================================== */
+async function initCamera() {
+  const errEl=document.getElementById('error-msg');
+  errEl.style.display='none';
+
+  document.getElementById('permission-screen').style.display='none';
+  const loadDiv=document.getElementById('loading');
+  loadDiv.style.display='flex';
+  const loaderFill=document.getElementById('loader-fill');
+  const loadStatus=document.getElementById('load-status');
+
+  // Request camera
+  let stream;
+  try {
+    loadStatus.textContent='Solicitando permiso de cámara...';
+    loaderFill.style.width='20%';
+    stream=await navigator.mediaDevices.getUserMedia({
+      video:{width:{ideal:1280},height:{ideal:720},facingMode:'user'}
+    });
+  } catch(err) {
+    loadDiv.style.display='none';
+    document.getElementById('permission-screen').style.display='flex';
+    errEl.style.display='block';
+    if (err.name==='NotAllowedError') {
+      errEl.innerHTML='⚠ Permiso denegado.<br>Habilita la cámara en el ícono 🔒 de la barra de dirección e intenta de nuevo.';
+    } else if (err.name==='NotFoundError') {
+      errEl.innerHTML='⚠ No se encontró cámara.<br>Usa las teclas 1–5 para probar las técnicas sin cámara.';
+    } else {
+      errEl.textContent='⚠ ' + err.message;
+    }
+    return;
+  }
+
+  const video=document.getElementById('videoElement');
+  video.srcObject=stream;
+  document.getElementById('cam-dot').classList.add('on');
+  loaderFill.style.width='50%';
+  loadStatus.textContent='Cargando modelo de manos...';
+
+  try {
+    const hands=new Hands({
+      locateFile: f=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`
+    });
+    hands.setOptions({
+      maxNumHands:2, modelComplexity:1,
+      minDetectionConfidence:0.65, minTrackingConfidence:0.5
+    });
+    hands.onResults(onResults);
+
+    loaderFill.style.width='80%';
+    loadStatus.textContent='Iniciando cámara...';
+
+    const camera=new Camera(video,{
+      onFrame: async()=>{ await hands.send({image:video}); },
+      width:1280, height:720
+    });
+    await camera.start();
+
+    loaderFill.style.width='100%';
+    loadStatus.textContent='¡Listo! Muestra tus manos.';
+    setTimeout(launchApp, 700);
+
+  } catch(err) {
+    loadStatus.textContent='Error: '+err.message;
+    setTimeout(launchApp, 2000);
+  }
+}
+
+/* ====================================================
+   EVENTS
+==================================================== */
+document.getElementById('btn-allow').addEventListener('click', initCamera);
+
+const KEY_MAP={'1':'OPEN','2':'FIST','3':'POINT','4':'PINCH','5':'CROSS','0':'NONE'};
+window.addEventListener('keydown', e=>{ if(KEY_MAP[e.key]) transitionTo(KEY_MAP[e.key]); });
+</script>
+</body>
+</html>
